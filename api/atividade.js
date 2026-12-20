@@ -1,10 +1,10 @@
 // api/atividade.js - registra atividade do usuário (só para planos ativos)
-const { supabase, aplicarCors, validarSessao } = require('./_lib/validarSessao');
+import { supabase, aplicarCors, validarSessao } from './_lib/validarSessao.js';
 
 // Origens extras permitidas só para desenvolvimento local
 const ORIGENS_DEV = ['http://localhost:3000', 'http://localhost:8080'];
 
-module.exports = async (req, res) => {
+export default async function handler(req, res) {
   if (aplicarCors(req, res, 'POST, OPTIONS', ORIGENS_DEV)) return;
 
   if (req.method !== 'POST') {
@@ -20,7 +20,11 @@ module.exports = async (req, res) => {
 
     const { error } = await supabase
       .from('usuarios')
-      .update({ ultimo_acesso: new Date().toLocaleString('sv-SE', { timeZone: 'America/Sao_Paulo' }) })
+      .update({
+        ultimo_acesso: new Date().toLocaleString('sv-SE', {
+          timeZone: 'America/Sao_Paulo'
+        })
+      })
       .eq('id', s.usuario.id);
 
     if (error) {
@@ -33,4 +37,4 @@ module.exports = async (req, res) => {
     console.error('❌ Erro:', erro.message);
     return res.status(500).json({ erro: 'Erro interno' });
   }
-};
+}
