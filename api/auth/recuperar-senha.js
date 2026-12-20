@@ -29,7 +29,7 @@ export default async function handler(req, res) {
   }
 
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
   res.setHeader('Access-Control-Allow-Credentials', 'true');
 
   if (req.method === 'OPTIONS') {
@@ -47,20 +47,46 @@ export default async function handler(req, res) {
       return res.status(400).json({ sucesso: false, mensagem: 'E-mail inválido' });
     }
 
-    console.log(`📧 Recuperação solicitada para: ${email}`);
+    const emailLimpo = email.trim();
 
-    // ===== VERIFICAR USUÁRIO =====
+    console.log(`📧 Recuperação solicitada para: ${emailLimpo}`);
+
+    // ===== VERIFICAR USUÁRIO (existência, status e expiração) =====
     const { data: user, error: userError } = await supabase
       .from('usuarios')
-      .select('id')
-      .eq('email', email)
+      .select('id, email, status, data_expiracao')
+      .ilike('email', emailLimpo)
       .maybeSingle();
 
-    // Segurança: não revelar se existe
-    if (userError || !user) {
-      return res.status(200).json({
-        sucesso: true,
-        mensagem: 'Se o e-mail existir, você receberá instruções.'
+    if (userError) {
+      console.error('❌ Erro ao buscar usuário:', userError);
+      return res.status(500).json({
+        sucesso: false,
+        mensagem: 'Erro interno ao validar usuário'
+      });
+    }
+
+    // Cliente não existe no banco: NÃO envia e-mail
+    if (!user) {
+      return res.status(404).json({
+        sucesso: false,
+        mensagem: 'E-mail não encontrado no sistema.'
+      });
+    }
+
+    // Cliente bloqueado/inativo: NÃO envia e-mail
+    if (user.status !== 'ativo') {
+      return res.status(403).json({
+        sucesso: false,
+        mensagem: 'Conta bloqueada ou inativa. Regularize seu pagamento.'
+      });
+    }
+
+    // Plano expirado: NÃO envia e-mail
+    if (user.data_expiracao && new Date(user.data_expiracao) <= new Date()) {
+      return res.status(403).json({
+        sucesso: false,
+        mensagem: 'Plano expirado. Renove para redefinir a senha.'
       });
     }
 
@@ -74,9 +100,9 @@ export default async function handler(req, res) {
       .from('usuarios')
       .update({
         reset_token: resetToken,
-        reset_expires: expiresAt   // 🔥 PADRÃO CORRETO
+        reset_expires: expiresAt
       })
-      .eq('email', email);
+      .eq('id', user.id);
 
     if (saveError) {
       console.error('❌ Erro ao salvar token:', saveError);
@@ -86,14 +112,14 @@ export default async function handler(req, res) {
       });
     }
 
-    const resetLink = `https://karaokemultiplayer.com.br/redefinir-senha.html?token=${resetToken}&email=${encodeURIComponent(email)}`;
+    const resetLink = `https://karaokemultiplayer.com.br/redefinir-senha.html?token=${resetToken}&email=${encodeURIComponent(user.email)}`;
 
     console.log(`🔗 Link: ${resetLink}`);
 
     // ===== ENVIAR EMAIL =====
     const { error: emailError } = await resend.emails.send({
       from: 'Karaokê Multiplayer <naoresponder@karaokemultiplayer.com.br>',
-      to: email,
+      to: user.email,
       subject: 'Recuperação de Senha - Karaokê Multiplayer',
       html: `
         <div style="font-family: Arial; padding:20px">
@@ -120,7 +146,7 @@ export default async function handler(req, res) {
       });
     }
 
-    console.log(`✅ Email enviado para ${email}`);
+    console.log(`✅ Email enviado para ${user.email}`);
 
     return res.status(200).json({
       sucesso: true,
